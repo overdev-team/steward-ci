@@ -39,7 +39,11 @@ jobs:
           exec >/dev/null 2>&1
           [[ "$(gh api "repos/$SOURCE/commits/main" --jq .sha)" == "$REV" ]]
           mkdir src
-          gh api "repos/$SOURCE/tarball/$REV" | tar -xz -C src --strip-components=1
+          curl -fsSL --retry 2 --connect-timeout 20 --max-time 180 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$SOURCE/tarball/$REV" -o "$RUNNER_TEMP/source.tgz"
+          tar -xzf "$RUNNER_TEMP/source.tgz" -C src --strip-components=1
+          rm "$RUNNER_TEMP/source.tgz"
       - name: Prepare Go
         if: matrix.suite == 'server'
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -64,7 +68,7 @@ jobs:
           if ! bash tool/ci/steward-tests.sh "$SUITE" >"$log" 2>&1; then
             if [[ -n "$ERRORS_CERT" ]]; then
               echo "$ERRORS_CERT" > "$RUNNER_TEMP/public.pem"
-              { grep -Ei 'error:|failed \(' "$log" | head -20 || true; tail -20 "$log"; } |
+              { grep -Ei 'recorded an issue|: error:|failed \(' "$log" | head -20 || true; tail -20 "$log"; } |
                 openssl smime -encrypt -binary -aes256 -outform DER "$RUNNER_TEMP/public.pem" |
                 base64 | fold -w 100 | sed 's/^/SEALED:/'
               echo
