@@ -34,7 +34,6 @@ jobs:
           unset GH_DEBUG
           exec >/dev/null 2>&1
           [[ "$(gh api "repos/$SOURCE/commits/main" --jq .sha)" == "$REV" ]]
-          mkdir src
   checks:
     needs: verify
     strategy:
@@ -59,6 +58,7 @@ jobs:
           curl -fsSL --retry 2 --connect-timeout 20 --max-time 180 \
             -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/$SOURCE/tarball/$REV" -o "$RUNNER_TEMP/source.tgz"
+          mkdir src
           tar -xzf "$RUNNER_TEMP/source.tgz" -C src --strip-components=1
           rm "$RUNNER_TEMP/source.tgz"
       - name: Prepare Go
