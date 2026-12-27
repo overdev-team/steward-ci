@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: ${{ fromJSON(inputs.suite == 'all' && '["swift","interface","taps","server"]' || format('["{0}"]', inputs.suite)) }}
-    runs-on: ${{ matrix.suite == 'server' && 'ubuntu-24.04' || 'macos-26' }}
+    runs-on: ${{ matrix.suite == 'server' && 'ubuntu-24.04' || 'xcode-27' }}
     timeout-minutes: 60
     environment: tests
     steps:
@@ -54,4 +54,25 @@ jobs:
         run: |
           set -euo pipefail
           unset GH_TOKEN GITHUB_TOKEN
-          bash tool/ci/steward-tests.sh "$SUITE" >/dev/null 2>&1
+          if [[ "$RUNNER_OS" == macOS && -d /Applications/Xcode_27.3.app ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer
+          fi
+          log="$RUNNER_TEMP/runner.log"
+          trap 'rm -f "$log"' EXIT
+          if ! bash tool/ci/steward-tests.sh "$SUITE" >"$log" 2>&1; then
+            python3 - "$log" <<'PYTHON'
+          import hashlib, re, sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(errors="replace")
+          for label in ("No space left", "failed to build", "BUILD FAILED", "TEST FAILED",
+                        "no such module", "missing package", "is unavailable", "is only available",
+                        "Unable to find a destination", "Cannot find", "cannot convert", "timed out",
+                        "unable to boot", "Could not resolve", "requires a development team",
+                        "does not support", "linker command failed", "not found", "signal 9"):
+              if label.lower() in text.lower():
+                  print("Diagnostic:", label)
+          for name, line in sorted(set(re.findall(r"([A-Za-z0-9_]+[.]swift):(\d+):\d+: error:",text)))[:12]:
+              print("Source fingerprint:", hashlib.sha256(name.encode()).hexdigest()[:12], int(line))
+          PYTHON
+            exit 1
+          fi
