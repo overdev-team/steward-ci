@@ -13,20 +13,16 @@ on:
         default: all
 permissions: {}
 concurrency:
-  group: steward-tests-${{ inputs.suite }}
+  group: steward-tests-${{ inputs.suite }}-${{ inputs.revision }}
   cancel-in-progress: false
 jobs:
-  checks:
+  verify:
     if: github.repository == 'overdev-team/steward-ci' && github.ref == 'refs/heads/main'
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: ${{ fromJSON(inputs.suite == 'all' && '["swift","interface","taps","server"]' || format('["{0}"]', inputs.suite)) }}
-    runs-on: ${{ matrix.suite == 'server' && 'ubuntu-24.04' || 'xcode-27' }}
-    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     environment: tests
     steps:
-      - name: Verify trusted revision and fetch source
+      - name: Verify the trusted revision before waiting for macOS
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.SOURCE_READ }}
@@ -39,6 +35,27 @@ jobs:
           exec >/dev/null 2>&1
           [[ "$(gh api "repos/$SOURCE/commits/main" --jq .sha)" == "$REV" ]]
           mkdir src
+  checks:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(inputs.suite == 'all' && '["swift","interface","taps","server"]' || format('["{0}"]', inputs.suite)) }}
+    runs-on: ${{ matrix.suite == 'server' && 'ubuntu-24.04' || 'xcode-27' }}
+    timeout-minutes: 60
+    environment: tests
+    steps:
+      - name: Fetch the verified revision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_READ }}
+          SOURCE: ${{ secrets.SOURCE_REPO }}
+          REV: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$REV" =~ ^[0-9a-f]{40}$ && -n "$GH_TOKEN" && -n "$SOURCE" ]]
+          unset GH_DEBUG
+          exec >/dev/null 2>&1
           curl -fsSL --retry 2 --connect-timeout 20 --max-time 180 \
             -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/$SOURCE/tarball/$REV" -o "$RUNNER_TEMP/source.tgz"
