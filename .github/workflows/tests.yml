@@ -1,0 +1,57 @@
+name: Steward tests
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Expected full commit of the protected source branch
+        required: true
+        type: string
+      suite:
+        description: Test group
+        type: choice
+        options: [all, swift, interface, taps, server]
+        default: all
+permissions: {}
+concurrency:
+  group: steward-tests-${{ inputs.suite }}
+  cancel-in-progress: false
+jobs:
+  checks:
+    if: github.repository == 'overdev-team/steward-ci' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(inputs.suite == 'all' && '["swift","interface","taps","server"]' || format('["{0}"]', inputs.suite)) }}
+    runs-on: ${{ matrix.suite == 'server' && 'ubuntu-24.04' || 'macos-26' }}
+    timeout-minutes: 60
+    environment: tests
+    steps:
+      - name: Verify trusted revision and fetch source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_READ }}
+          SOURCE: ${{ secrets.SOURCE_REPO }}
+          REV: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$REV" =~ ^[0-9a-f]{40}$ && -n "$GH_TOKEN" && -n "$SOURCE" ]]
+          unset GH_DEBUG
+          exec >/dev/null 2>&1
+          [[ "$(gh api "repos/$SOURCE/commits/main" --jq .sha)" == "$REV" ]]
+          mkdir src
+          gh api "repos/$SOURCE/tarball/$REV" | tar -xz -C src --strip-components=1
+      - name: Prepare Go
+        if: matrix.suite == 'server'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: src/apps/server/go.mod
+          cache: false
+      - name: Run tests without publishing private output
+        env:
+          SUITE: ${{ matrix.suite }}
+        shell: bash
+        working-directory: src
+        run: |
+          set -euo pipefail
+          unset GH_TOKEN GITHUB_TOKEN
+          bash tool/ci/steward-tests.sh "$SUITE" >/dev/null 2>&1
