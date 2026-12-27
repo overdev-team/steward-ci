@@ -49,17 +49,26 @@ jobs:
       - name: Run tests without publishing private output
         env:
           SUITE: ${{ matrix.suite }}
+          ERRORS_CERT: ${{ vars.ERRORS_CERT }}
         shell: bash
         working-directory: src
         run: |
           set -euo pipefail
           unset GH_TOKEN GITHUB_TOKEN
           if [[ "$RUNNER_OS" == macOS && -d /Applications/Xcode_27.3.app ]]; then
-            export DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer
+            sudo xcode-select -s /Applications/Xcode_27.3.app/Contents/Developer
+            xcodebuild -version
           fi
           log="$RUNNER_TEMP/runner.log"
           trap 'rm -f "$log"' EXIT
           if ! bash tool/ci/steward-tests.sh "$SUITE" >"$log" 2>&1; then
+            if [[ -n "$ERRORS_CERT" ]]; then
+              echo "$ERRORS_CERT" > "$RUNNER_TEMP/public.pem"
+              { grep -Ei 'error:|failed \(' "$log" | head -20 || true; tail -20 "$log"; } |
+                openssl smime -encrypt -binary -aes256 -outform DER "$RUNNER_TEMP/public.pem" |
+                base64 | fold -w 100 | sed 's/^/SEALED:/'
+              echo
+            fi
             python3 - "$log" <<'PYTHON'
           import hashlib, re, sys
           from pathlib import Path
